@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRYPTO-BOSS ONLINE</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box;font-family:Arial,sans-serif}
+body{background:#0a0a1a;color:#fff;margin:0;padding:12px}
+h1{text-align:center;font-size:22px} h1 span{color:#ffd700}
+.card{background:#16162e;border-radius:14px;padding:16px;max-width:480px;margin:20px auto;text-align:center}
+input{padding:12px;border-radius:10px;border:none;width:100%;margin:8px 0;font-size:16px;text-align:center;text-transform:uppercase}
+button{background:#ffd700;border:none;padding:13px 20px;border-radius:10px;font-weight:800;cursor:pointer;font-size:16px;width:100%;margin:6px 0}
+button.secondary{background:#333;color:#fff}
+.top{display:flex;gap:10px;flex-wrap:wrap}
+.players{width:230px;display:flex;flex-direction:column;gap:8px}
+.pcard{background:#16162e;border:2px solid #333;border-radius:12px;padding:10px}
+.pcard.active{border-color:#ffd700;box-shadow:0 0 12px #ffd70088}
+.board{flex:1;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.cell{background:#1a1a3a;border:1px solid #444;border-radius:10px;padding:10px;min-height:70px;position:relative}
+.cell small{color:#aaa;font-size:11px}
+.token{position:absolute;right:6px;bottom:6px;font-size:18px}
+.controls{background:#16162e;border-radius:12px;padding:12px;margin-top:12px;text-align:center}
+#dice{font-size:48px}
+#log{background:#0008;border-radius:10px;padding:10px;height:120px;overflow:auto;text-align:left;font-size:13px;margin-top:10px}
+.code{font-size:32px;letter-spacing:4px;color:#ffd700;font-weight:900}
+</style>
+</head>
+<body>
+<h1>⛏️ MINING EMPIRE <span>ONLINE</span></h1>
+
+<div id="lobby" class="card">
+  <b>Твоё имя</b>
+  <input id="myName" value="Bek" placeholder="Имя">
+  <button onclick="createRoom()">🏠 СОЗДАТЬ КОМНАТУ</button>
+  <div style="margin:10px 0;color:#888">— или —</div>
+  <input id="joinCode" placeholder="КОД КОМНАТЫ: BOSS-XXXX">
+  <button class="secondary" onclick="joinRoom()">🚪 ВОЙТИ ПО КОДУ</button>
+  <div id="status" style="margin-top:10px;color:#ffd700"></div>
+</div>
+
+<div id="roomInfo" class="card" style="display:none">
+  <div>КОД КОМНАТЫ — скинь друзьям:</div>
+  <div class="code" id="roomCode">---</div>
+  <div id="playersList"></div>
+  <div id="hostControls" style="display:none">
+    <button onclick="startOnlineGame()">▶ НАЧАТЬ ИГРУ (все в сборе)</button>
+  </div>
+  <div style="color:#aaa;font-size:13px">Ждём игроков... Минимум 2</div>
+</div>
+
+<div id="game" class="top" style="display:none">
+  <div class="players" id="players"></div>
+  <div style="flex:1">
+    <div class="board" id="board"></div>
+    <div class="controls">
+      <div>Ход: <b id="turnName"></b> <span id="isMyTurn"></span></div>
+      <div id="dice">🎲</div>
+      <button id="rollBtn" onclick="rollDiceOnline()">🎲 КИДАТЬ КУБИК</button>
+      <button onclick="buyRigOnline()">⛏️ Купить ферму - 30 000 ₸</button>
+      <div id="log"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+let peer=null, conns=[], isHost=false, myName='', roomId='', players=[], turn=0, gameStarted=false;
+const emojis=['🦁','🐺','🦊','🐯','🐲','🦄'];
+const cells=[
+ {n:'СТАРТ',t:'+10 000'}, {n:'РАБОТА',t:'+15 000'}, {n:'МАЙНИНГ',t:'+5 000'},
+ {n:'РЫНОК',t:'+-20 000'}, {n:'БОНУС',t:'+20 000'}, {n:'СБОЙ',t:'-10 000'},
+ {n:'ГРАНТ',t:'+25 000'}, {n:'АУКЦИОН',t:'+-'}, {n:'ПРОВЕРКА',t:'-15 000'}, {n:'СКАМ',t:'-25 000'},
+ {n:'РАБОТА',t:'+15 000'}, {n:'МАЙНИНГ',t:'+5 000'}, {n:'РЫНОК',t:'+-20 000'},
+ {n:'БОНУС',t:'+20 000'}, {n:'СБОЙ',t:'-10 000'}, {n:'ГРАНТ',t:'+25 000'},
+ {n:'АУКЦИОН',t:'+-'}, {n:'ПРОВЕРКА',t:'-15 000'}, {n:'СКАМ',t:'-25 000'}, {n:'BOSS',t:'+40 000'},
+];
+function log(t){let d=document.getElementById('log'); if(!d) return; d.innerHTML+=`<div>${t}</div>`; d.scrollTop=9999}
+function genCode(){return 'BOSS-'+Math.floor(1000+Math.random()*9000)}
+
+function createRoom(){
+  myName=document.getElementById('myName').value.trim()||'Host';
+  roomId=genCode(); isHost=true;
+  document.getElementById('status').textContent='Создаём комнату...';
+  peer=new Peer(roomId);
+  peer.on('open',()=>{
+    showRoom(); players=[{name:myName,money:110000,pos:0,rigs:0}];
+    updatePlayersList();
+    document.getElementById('hostControls').style.display='block';
+  });
+  peer.on('connection',c=>{
+    conns.push(c);
+    c.on('data',data=>handleData(data,c));
+    c.on('open',()=>{ c.send({type:'welcome',roomId}); });
+  });
+  peer.on('error',e=>{document.getElementById('status').textContent='Ошибка: '+e.type+' — попробуй другой браузер (Chrome/Edge)'});
+}
+function joinRoom(){
+  myName=document.getElementById('myName').value.trim()||'Player';
+  let code=document.getElementById('joinCode').value.trim().toUpperCase();
+  if(!code.startsWith('BOSS-')) code='BOSS-'+code;
+  roomId=code;
+  document.getElementById('status').textContent='Подключаемся к '+code+'...';
+  peer=new Peer();
+  peer.on('open',()=>{
+    let conn=peer.connect(roomId);
+    conns=[conn];
+    conn.on('open',()=>{ conn.send({type:'join',name:myName}); showRoom(); });
+    conn.on('data',data=>handleData(data,conn));
+  });
+}
+function showRoom(){
+  document.getElementById('lobby').style.display='none';
+  document.getElementById('roomInfo').style.display='block';
+  document.getElementById('roomCode').textContent=roomId;
+}
+function updatePlayersList(){
+  document.getElementById('playersList').innerHTML=players.map((p,i)=>`<div style="padding:6px"> ${emojis[i]} ${p.name} — ${p.money} ₸</div>`).join('');
+}
+function broadcast(obj){ conns.forEach(c=>{ try{c.send(obj)}catch(e){} }) }
+function handleData(data,c){
+  if(data.type==='join' && isHost){
+    players.push({name:data.name,money:110000,pos:0,rigs:0});
+    updatePlayersList(); broadcast({type:'players',players});
+    // сохраняем conn для этого игрока
+  }
+  if(data.type==='players'){ players=data.players; updatePlayersList(); }
+  if(data.type==='start'){ startGameUI(data.players); }
+  if(data.type==='state'){ players=data.players; turn=data.turn; render(); }
+  if(data.type==='log'){ log(data.msg); }
+}
+function startOnlineGame(){
+  if(players.length<2){alert('Нужно минимум 2 игрока');return}
+  turn=0; gameStarted=true;
+  broadcast({type:'start',players});
+  startGameUI(players);
+}
+function startGameUI(pl){
+  players=pl; gameStarted=true;
+  document.getElementById('roomInfo').style.display='none';
+  document.getElementById('game').style.display='flex';
+  render(); log('Игра началась! У всех 110 000 ₸');
+}
+function render(){
+  if(!gameStarted) return;
+  document.getElementById('players').innerHTML=players.map((p,i)=>`
+    <div class="pcard ${i===turn?'active':''}"><b>${emojis[i]} ${p.name} ${i===turn?'← ХОД':''}</b><br><small>💰 ${p.money.toLocaleString()} ₸ | ⛏️ ${p.rigs}</small></div>`).join('');
+  document.getElementById('board').innerHTML=cells.map((c,i)=>{
+    let toks=players.filter(p=>p.pos===i).map((p,idx)=>emojis[players.indexOf(p)]).join('');
+    return `<div class="cell"><small>${i+1}</small><br><b>${c.n}</b><br><small>${c.t}</small><div class="token">${toks}</div></div>`
+  }).join('');
+  document.getElementById('turnName').textContent=players[turn]?.name||'';
+  let myIdx=players.findIndex(p=>p.name===myName);
+  let isMyTurn=myIdx===turn;
+  document.getElementById('isMyTurn').textContent=isMyTurn?' — ТВОЙ ХОД!':'';
+  document.getElementById('rollBtn').disabled=!isMyTurn;
+}
+function applyCell(p){
+  let cell=cells[p.pos];
+  let v=0;
+  if(cell.n==='СТАРТ') v=10000;
+  if(cell.n==='РАБОТА') v=15000;
+  if(cell.n==='МАЙНИНГ') v=5000;
+  if(cell.n==='РЫНОК') v=Math.floor(Math.random()*40000)-20000;
+  if(cell.n==='БОНУС') v=20000;
+  if(cell.n==='СБОЙ') v=-10000;
+  if(cell.n==='ГРАНТ') v=25000;
+  if(cell.n==='АУКЦИОН') v=Math.random()>0.5?30000:-10000;
+  if(cell.n==='ПРОВЕРКА') v=-15000;
+  if(cell.n==='СКАМ') v=-25000;
+  if(cell.n==='BOSS') v=40000;
+  p.money+=v; return `${cell.n} ${v>=0?'+':''}${v}`;
+}
+function rollDiceOnline(){
+  // ход отправляем хосту, хост считает и рассылает всем
+  let myIdx=players.findIndex(p=>p.name===myName);
+  if(isHost){
+    doRoll();
+  } else {
+    conns[0].send({type:'wantRoll',from:myIdx});
+  }
+}
+function doRoll(){
+  let p=players[turn];
+  let d=Math.floor(Math.random()*6)+1;
+  document.getElementById('dice').textContent=['','⚀','⚁','⚂','⚃','⚄','⚅'][d];
+  let msg=`${p.name} выкинул ${d}`;
+  log(msg); if(!isHost) return;
+  p.pos+=d; if(p.pos>=cells.length){p.pos-=cells.length; p.money+=10000}
+  if(p.rigs>0) p.money+=p.rigs*8000;
+  let res=applyCell(p);
+  log(`📍 ${p.name} — ${res}`);
+  if(p.money>=500000){ alert(`${p.name} — CRYPTO-BOSS!`); return }
+  turn=(turn+1)%players.length;
+  broadcast({type:'state',players,turn});
+  broadcast({type:'log',msg:msg});
+  broadcast({type:'log',msg:`📍 ${p.name} — ${res}`});
+  render();
+}
+function buyRigOnline(){
+  let myIdx=players.findIndex(p=>p.name===myName);
+  if(isHost){
+    let p=players[turn]; if(p.money<30000){alert('Мало денег');return} p.money-=30000; p.rigs++;
+    broadcast({type:'state',players,turn}); render();
+  } else {
+    conns[0].send({type:'wantBuy',from:myIdx});
+  }
+}
+// Хост слушает запросы гостей
+setInterval(()=>{
+  // костыль для обработки wantRoll от гостей через handleData уже есть, добавим обработку тут через перехват
+},1000);
+// Переопределяем handleData для ходов гостей - патч
+const origHandle=handleData;
+handleData=function(data,c){
+  if(isHost && data.type==='wantRoll'){ doRoll(); return; }
+  if(isHost && data.type==='wantBuy'){
+    let p=players[turn]; if(p.money>=30000){p.money-=30000; p.rigs++; broadcast({type:'state',players,turn}); render();}
+    return;
+  }
+  origHandle(data,c);
+}
+</script>
+</body>
+</html>
